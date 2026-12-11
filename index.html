@@ -3,13 +3,13 @@
 <link rel="stylesheet" href="https://js.arcgis.com/5.2/esri/themes/dark/main.css"><script type="module" src="https://js.arcgis.com/5.2/"></script>
 <style>*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:Arial,sans-serif;background:#002632;color:#eaf2f7}header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:#001e27;border-bottom:2px solid #007ac2}h1{font-size:19px;margin:0}small{color:#9ab6c4}.layout{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 64px)}aside{padding:20px;background:#002632;border-right:1px solid #28515d}h2{font-size:15px;color:#7bd0ff}label{display:block;font-size:12px;margin-top:18px;color:#9ab6c4}input{width:100%;padding:11px;margin-top:6px;border:1px solid #28515d;border-radius:5px;background:#0c3541;color:white}button{border:0;background:#007ac2;color:white;border-radius:5px;padding:11px 14px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}#viewDiv{height:100%;width:100%}#status{margin-top:20px;font-size:12px;line-height:1.6;color:#a7c8d6;overflow-wrap:anywhere}.tag{display:inline-block;padding:6px 9px;background:#123e4b;border-radius:5px;font-size:11px}@media(max-width:750px){.layout{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px}header{padding:0 10px}h1{font-size:15px}}</style></head>
 <body><header><div><h1>DGAP | PRÉPARATION DES TRANSFERTS</h1><small>Prototype de planification · données fictives</small></div><button id="login">Se connecter à ArcGIS Online</button></header>
-<div class="layout"><aside><span class="tag">ÉTAPE 5 · Comparaison et sélection</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><hr style="border:0;border-top:1px solid #28515d;margin:18px 0"><h2>Itinéraires candidats</h2><button id="calculate" disabled>Calculer 3 itinéraires</button><div id="routes" style="margin-top:12px;font-size:12px;line-height:1.7"></div><button id="retain" disabled style="width:100%;background:#287e50;margin-top:8px">Retenir cet itinéraire</button><div id="choice" style="margin-top:8px;font-size:12px;color:#7ee6ac"></div><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
+<div class="layout"><aside><span class="tag">ÉTAPE 6 · Enregistrement des itinéraires</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><hr style="border:0;border-top:1px solid #28515d;margin:18px 0"><h2>Itinéraires candidats</h2><button id="calculate" disabled>Calculer 3 itinéraires</button><div id="routes" style="margin-top:12px;font-size:12px;line-height:1.7"></div><button id="retain" disabled style="width:100%;background:#287e50;margin-top:8px">Retenir cet itinéraire</button><div id="choice" style="margin-top:8px;font-size:12px;color:#7ee6ac"></div><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
 <script type="module">
 const CLIENT_ID='FHyQ8WDz0ymwv3qI';
 const PORTAL='https://www.arcgis.com';
 const SERVICES={itineraires:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Itineraires/FeatureServer',missions:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Preparation_Missions/FeatureServer'};
 const status=document.getElementById('status'), login=document.getElementById('login'), create=document.getElementById('create'), calculate=document.getElementById('calculate'), routesBox=document.getElementById('routes'), retain=document.getElementById('retain'), choice=document.getElementById('choice');
-let missionsTable=null;
+let missionsTable=null, itinerairesLayer=null;
 const show=(s)=>{status.textContent=s;};
 try{
  const [Map,MapView,OAuthInfo,identityManager,esriRequest,FeatureLayer,route,RouteParameters,Stop,Collection,locator,GraphicsLayer,Graphic]=await $arcgis.import(['@arcgis/core/Map.js','@arcgis/core/views/MapView.js','@arcgis/core/identity/OAuthInfo.js','@arcgis/core/identity/IdentityManager.js','@arcgis/core/request.js','@arcgis/core/layers/FeatureLayer.js','@arcgis/core/rest/route.js','@arcgis/core/rest/support/RouteParameters.js','@arcgis/core/rest/support/Stop.js','@arcgis/core/core/Collection.js','@arcgis/core/rest/locator.js','@arcgis/core/layers/GraphicsLayer.js','@arcgis/core/Graphic.js']);
@@ -31,7 +31,7 @@ try{
    if(name==='missions'){const table=data.tables?.[0];if(!table)throw new Error('Table des missions introuvable');missionsTable=new FeatureLayer({url:url+'/'+table.id});await missionsTable.load();const expected=['Mission_ID','Origine','Destination','Date_Depart','Statut','Observations'];const missing=expected.filter(n=>!missionsTable.fields.some(f=>f.name.toLowerCase()===n.toLowerCase()));if(missing.length)throw new Error('Champs absents dans la table : '+missing.join(', '));}
    if(name==='itineraires'){
     const line=children.find(x=>x.type==='Feature Layer')||data.layers?.[0];
-    if(line){const layer=new FeatureLayer({url:url+'/'+line.id,title:'Itinéraires préparés'});map.add(layer);await layer.load();}
+    if(line){const layer=new FeatureLayer({url:url+'/'+line.id,title:'Itinéraires préparés'});map.add(layer);await layer.load();itinerairesLayer=layer;const required=['Mission_ID','Itineraire_ID','Nom','Distance_KM','Duree_MIN','Selectionne','Statut'];const missing=required.filter(n=>!layer.fields.some(f=>f.name.toLowerCase()===n.toLowerCase()));if(missing.length)throw new Error('Champs itinéraires manquants : '+missing.join(', '));}
    }
   }
   create.disabled=false;calculate.disabled=false;show('Connexion réussie ('+credential.userId+').\n'+results.join('\n')+'\nFormulaire prêt.');
@@ -74,7 +74,39 @@ try{
   }catch(error){show('Calcul impossible : '+(error.message||error));}finally{calculate.disabled=false;}
  });
  function selectRoute(i){selectedIndex=i;candidates.forEach((c,j)=>{const active=i===j;c.graphic.symbol={type:'simple-line',color:active?c.color:[120,140,150,0.35],width:active?6:2,style:'solid'};c.row.style.borderLeft='5px solid '+c.color;c.row.style.background=active?'#174b58':'transparent';c.row.setAttribute('aria-pressed',String(active));});retain.disabled=false;choice.textContent='Sélection provisoire : '+candidates[i].name;}
- retain.addEventListener('click',()=>{if(selectedIndex<0)return;retained=candidates[selectedIndex];choice.textContent='Itinéraire retenu localement : '+retained.name+' ('+retained.km.toFixed(1)+' km, '+Math.round(retained.minutes)+' min). Aucun enregistrement ArcGIS effectué.';});
+ retain.addEventListener('click',async()=>{if(selectedIndex<0)return;retained=candidates[selectedIndex];await saveRoutes();});
+
+ async function saveRoutes(){
+  if(!missionsTable||!itinerairesLayer||!retained){choice.textContent='Services indisponibles ou sélection absente.';return;}
+  const missionId=document.getElementById('missionId').value.trim();
+  retain.disabled=true;calculate.disabled=true;choice.textContent='Enregistrement des itinéraires…';
+  const escapeSql=v=>v.replaceAll("'","''");
+  try{
+   const m=await missionsTable.queryFeatures({where:"Mission_ID='"+escapeSql(missionId)+"'",outFields:['*'],returnGeometry:false});
+   if(m.features.length!==1)throw new Error('Mission introuvable ou identifiant non unique ('+m.features.length+').');
+   const existing=await itinerairesLayer.queryFeatures({where:"Mission_ID='"+escapeSql(missionId)+"'",outFields:['*'],returnGeometry:false});
+   const byId=new globalThis.Map(existing.features.map(f=>[f.attributes.Itineraire_ID,f]));
+   const adds=[],updates=[];
+   for(let i=0;i<candidates.length;i++){
+    const c=candidates[i],id=missionId+'-'+String.fromCharCode(65+i);
+    const attributes={Mission_ID:missionId,Itineraire_ID:id,Nom:c.name,Distance_KM:c.km,Duree_MIN:c.minutes,Selectionne:i===selectedIndex?1:0,Statut:'PROPOSITION'};
+    const old=byId.get(id);
+    if(old){attributes[itinerairesLayer.objectIdField]=old.attributes[itinerairesLayer.objectIdField];updates.push(new Graphic({geometry:c.graphic.geometry,attributes}));}
+    else adds.push(new Graphic({geometry:c.graphic.geometry,attributes}));
+   }
+   const edits=await itinerairesLayer.applyEdits({addFeatures:adds,updateFeatures:updates});
+   const failures=[...(edits.addFeatureResults||[]),...(edits.updateFeatureResults||[])].filter(r=>r.error);
+   if(failures.length)throw new Error('Écriture partielle des itinéraires : '+failures.map(r=>r.error.message).join('; '));
+   const chosenId=missionId+'-'+String.fromCharCode(65+selectedIndex);
+   const missionAttrs={};missionAttrs[missionsTable.objectIdField]=m.features[0].attributes[missionsTable.objectIdField];
+   Object.assign(missionAttrs,{Itineraire_Retenu:chosenId,Distance_KM:retained.km,Duree_MIN:retained.minutes});
+   const update=await missionsTable.applyEdits({updateFeatures:[{attributes:missionAttrs}]});
+   if(update.updateFeatureResults?.[0]?.error)throw new Error('Itinéraires enregistrés, mais mise à jour de la mission refusée : '+update.updateFeatureResults[0].error.message);
+   choice.textContent='Enregistré : '+chosenId+' · '+retained.km.toFixed(1)+' km · '+Math.round(retained.minutes)+' min. Mission toujours en PREPARATION.';
+   show(candidates.length+' itinéraires enregistrés/mis à jour dans DGAP_Itineraires, et mission mise à jour.');
+  }catch(error){choice.textContent='Enregistrement non confirmé : '+(error.message||error);show('Vérifie les deux tables ArcGIS avant de réessayer : une écriture partielle est possible.');}
+  finally{retain.disabled=false;calculate.disabled=false;}
+ }
  login.addEventListener('click',connect);
  identityManager.checkSignInStatus(PORTAL+'/sharing').then(connect).catch(()=>{});
 }catch(e){show('Erreur de chargement ArcGIS : '+(e.message||e));console.error(e);}
