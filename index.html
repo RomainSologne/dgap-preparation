@@ -3,19 +3,19 @@
 <link rel="stylesheet" href="https://js.arcgis.com/5.2/esri/themes/dark/main.css"><script type="module" src="https://js.arcgis.com/5.2/"></script>
 <style>*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:Arial,sans-serif;background:#002632;color:#eaf2f7}header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:#001e27;border-bottom:2px solid #007ac2}h1{font-size:19px;margin:0}small{color:#9ab6c4}.layout{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 64px)}aside{padding:20px;background:#002632;border-right:1px solid #28515d}h2{font-size:15px;color:#7bd0ff}label{display:block;font-size:12px;margin-top:18px;color:#9ab6c4}input{width:100%;padding:11px;margin-top:6px;border:1px solid #28515d;border-radius:5px;background:#0c3541;color:white}button{border:0;background:#007ac2;color:white;border-radius:5px;padding:11px 14px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}#viewDiv{height:100%;width:100%}#status{margin-top:20px;font-size:12px;line-height:1.6;color:#a7c8d6;overflow-wrap:anywhere}.tag{display:inline-block;padding:6px 9px;background:#123e4b;border-radius:5px;font-size:11px}@media(max-width:750px){.layout{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px}header{padding:0 10px}h1{font-size:15px}}</style></head>
 <body><header><div><h1>DGAP | PRÉPARATION DES TRANSFERTS</h1><small>Prototype de planification · données fictives</small></div><button id="login">Se connecter à ArcGIS Online</button></header>
-<div class="layout"><aside><span class="tag">ÉTAPE 3 · Création de mission</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
+<div class="layout"><aside><span class="tag">ÉTAPE 4 · Calcul des itinéraires</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><hr style="border:0;border-top:1px solid #28515d;margin:18px 0"><h2>Itinéraires candidats</h2><button id="calculate" disabled>Calculer 3 itinéraires</button><div id="routes" style="margin-top:12px;font-size:12px;line-height:1.7"></div><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
 <script type="module">
 const CLIENT_ID='FHyQ8WDz0ymwv3qI';
 const PORTAL='https://www.arcgis.com';
 const SERVICES={itineraires:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Itineraires/FeatureServer',missions:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Preparation_Missions/FeatureServer'};
-const status=document.getElementById('status'), login=document.getElementById('login'), create=document.getElementById('create');
+const status=document.getElementById('status'), login=document.getElementById('login'), create=document.getElementById('create'), calculate=document.getElementById('calculate'), routesBox=document.getElementById('routes');
 let missionsTable=null;
 const show=(s)=>{status.textContent=s;};
 try{
- const [Map,MapView,OAuthInfo,identityManager,esriRequest,FeatureLayer]=await $arcgis.import(['@arcgis/core/Map.js','@arcgis/core/views/MapView.js','@arcgis/core/identity/OAuthInfo.js','@arcgis/core/identity/IdentityManager.js','@arcgis/core/request.js','@arcgis/core/layers/FeatureLayer.js']);
+ const [Map,MapView,OAuthInfo,identityManager,esriRequest,FeatureLayer,route,RouteParameters,Stop,Collection,locator,GraphicsLayer,Graphic]=await $arcgis.import(['@arcgis/core/Map.js','@arcgis/core/views/MapView.js','@arcgis/core/identity/OAuthInfo.js','@arcgis/core/identity/IdentityManager.js','@arcgis/core/request.js','@arcgis/core/layers/FeatureLayer.js','@arcgis/core/rest/route.js','@arcgis/core/rest/support/RouteParameters.js','@arcgis/core/rest/support/Stop.js','@arcgis/core/core/Collection.js','@arcgis/core/rest/locator.js','@arcgis/core/layers/GraphicsLayer.js','@arcgis/core/Graphic.js']);
  const info=new OAuthInfo({appId:CLIENT_ID,portalUrl:PORTAL,popup:false,flowType:'authorization-code'});
  identityManager.registerOAuthInfos([info]);
- const map=new Map({basemap:'dark-gray-vector'});
+ const map=new Map({basemap:'dark-gray-vector'});const routeGraphics=new GraphicsLayer({title:'Comparaison des itinéraires'});map.add(routeGraphics);
  const view=new MapView({container:'viewDiv',map,center:[2.5,46.5],zoom:6});
  await view.when();show('Carte prête. Connecte-toi pour activer le formulaire.');
  async function connect(){login.disabled=true;show('Authentification / vérification des services…');try{
@@ -34,9 +34,44 @@ try{
     if(line){const layer=new FeatureLayer({url:url+'/'+line.id,title:'Itinéraires préparés'});map.add(layer);await layer.load();}
    }
   }
-  create.disabled=false;show('Connexion réussie ('+credential.userId+').\n'+results.join('\n')+'\nFormulaire prêt.');
+  create.disabled=false;calculate.disabled=false;show('Connexion réussie ('+credential.userId+').\n'+results.join('\n')+'\nFormulaire prêt.');
  }catch(e){show('Connexion ou lecture impossible : '+(e.message||e));login.disabled=false;login.textContent='Réessayer la connexion';}}
  document.getElementById('missionForm').addEventListener('submit',async event=>{event.preventDefault();if(!missionsTable){show('Connecte-toi avant de créer une mission.');return;}create.disabled=true;const val=id=>document.getElementById(id).value.trim();const id=val('missionId');try{const existing=await missionsTable.queryFeatureCount({where:"Mission_ID='"+id.replaceAll("'","''")+"'"});if(existing)throw new Error('Cet identifiant de mission existe déjà.');const date=new Date(document.getElementById('dateDepart').value);if(!Number.isFinite(date.getTime()))throw new Error('Date invalide.');const attributes={Mission_ID:id,Origine:val('origine'),Destination:val('destination'),Date_Depart:date.getTime(),Statut:'PREPARATION',Observations:val('observations')};const response=await missionsTable.applyEdits({addFeatures:[{attributes}]});const result=response.addFeatureResults?.[0];if(!result||result.error)throw new Error(result?.error?.message||'Ajout refusé');show('Mission '+id+' enregistrée. OBJECTID : '+result.objectId+'. Statut : PREPARATION.');}catch(e){show('Création impossible : '+(e.message||e));}finally{create.disabled=false;}});
+
+ const routeUrl='https://route-api.arcgis.com/arcgis/rest/services/World/Route/NAServer/Route_World';
+ const geocodeUrl='https://geocode-api.arcgis.com/arcgis/rest/services/World/GeocodeServer';
+ const variants=[{name:'Direct',via:[],color:'#39d98a'},{name:'Via Dijon',via:['Dijon'],color:'#f59e0b'},{name:'Via Clermont-Ferrand',via:['Clermont-Ferrand'],color:'#00b8e6'}];
+ const pointCache=new globalThis.Map();
+ async function locate(city){if(pointCache.has(city))return pointCache.get(city);const candidates=await locator.addressToLocations(geocodeUrl,{address:{SingleLine:city+', France'},countryCode:'FRA',maxLocations:1,outSpatialReference:{wkid:4326}});if(!candidates.length||!candidates[0].location)throw new Error('Localisation introuvable : '+city);const point=candidates[0].location;pointCache.set(city,point);return point;}
+ calculate.addEventListener('click',async()=>{
+  calculate.disabled=true;routesBox.replaceChildren();routeGraphics.removeAll();
+  const id=document.getElementById('missionId').value.trim();
+  try{
+   const count=await missionsTable.queryFeatureCount({where:"Mission_ID='"+id.replaceAll("'","''")+"'"});
+   if(!count)throw new Error('Enregistre d’abord la mission '+id+'.');
+   const origin=document.getElementById('origine').value.trim(),destination=document.getElementById('destination').value.trim();
+   show('Géocodage des villes et calcul des parcours…');
+   const points=new globalThis.Map();for(const city of new Set([origin,destination,...variants.flatMap(v=>v.via)]))points.set(city,await locate(city));
+   const all=[];let successes=0;
+   for(const v of variants){
+    const row=document.createElement('div');row.style.cssText='padding:9px;border:1px solid #28515d;margin-bottom:7px;border-radius:5px';routesBox.appendChild(row);
+    try{
+     const stops=new Collection([origin,...v.via,destination].map(city=>new Stop({geometry:points.get(city),name:city})));
+     const params=new RouteParameters({stops,returnDirections:true,directionsLengthUnits:'kilometers',outSpatialReference:{wkid:3857}});
+     const solved=await route.solve(routeUrl,params);
+     const result=solved.routeResults?.[0];if(!result?.route?.geometry)throw new Error('Aucun parcours retourné');
+     const attrs=result.route.attributes||{};
+     const km=result.directions?.totalLength ?? attrs.Total_Kilometers;
+     const minutes=result.directions?.totalTime ?? attrs.Total_TravelTime;
+     if(!Number.isFinite(km)||!Number.isFinite(minutes))throw new Error('Distance ou durée absente du résultat');
+     const graphic=new Graphic({geometry:result.route.geometry,symbol:{type:'simple-line',color:v.color,width:4,style:'solid'},attributes:{name:v.name}});routeGraphics.add(graphic);all.push(graphic.geometry.extent);successes++;
+     row.textContent=v.name+' : '+km.toFixed(1)+' km · '+Math.round(minutes)+' min';row.style.borderLeft='5px solid '+v.color;
+    }catch(error){row.textContent=v.name+' : échec du calcul ('+(error.message||error)+')';row.style.borderLeft='5px solid #ff6262';}
+   }
+   if(all.length){const extent=all.reduce((acc,e)=>acc.union(e),all[0].clone());await view.goTo(extent.expand(1.15));}
+   show(successes+' itinéraire(s) calculé(s) pour '+id+'. Aucun enregistrement effectué dans DGAP_Itineraires.');
+  }catch(error){show('Calcul impossible : '+(error.message||error));}finally{calculate.disabled=false;}
+ });
  login.addEventListener('click',connect);
  identityManager.checkSignInStatus(PORTAL+'/sharing').then(connect).catch(()=>{});
 }catch(e){show('Erreur de chargement ArcGIS : '+(e.message||e));console.error(e);}
