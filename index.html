@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr"><head><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DGAP | Préparation des transferts</title>
+<link rel="stylesheet" href="https://js.arcgis.com/5.2/esri/themes/dark/main.css"><script type="module" src="https://js.arcgis.com/5.2/"></script>
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:Arial,sans-serif;background:#002632;color:#eaf2f7}header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:#001e27;border-bottom:2px solid #007ac2}h1{font-size:19px;margin:0}small{color:#9ab6c4}.layout{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 64px)}aside{padding:20px;background:#002632;border-right:1px solid #28515d}h2{font-size:15px;color:#7bd0ff}label{display:block;font-size:12px;margin-top:18px;color:#9ab6c4}input{width:100%;padding:11px;margin-top:6px;border:1px solid #28515d;border-radius:5px;background:#0c3541;color:white}button{border:0;background:#007ac2;color:white;border-radius:5px;padding:11px 14px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}#viewDiv{height:100%;width:100%}#status{margin-top:20px;font-size:12px;line-height:1.6;color:#a7c8d6;overflow-wrap:anywhere}.tag{display:inline-block;padding:6px 9px;background:#123e4b;border-radius:5px;font-size:11px}@media(max-width:750px){.layout{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px}header{padding:0 10px}h1{font-size:15px}}</style></head>
+<body><header><div><h1>DGAP | PRÉPARATION DES TRANSFERTS</h1><small>Prototype de planification · données fictives</small></div><button id="login">Se connecter à ArcGIS Online</button></header>
+<div class="layout"><aside><span class="tag">ÉTAPE 2 · Connexion et carte</span><h2>Nouvelle mission</h2><label>Identifiant<input value="TRANSFERT-002" disabled></label><label>Origine<input value="Lille" disabled></label><label>Destination<input value="Marseille" disabled></label><p><button disabled>Créer la mission (prochaine étape)</button></p><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
+<script type="module">
+const CLIENT_ID='FHyQ8WDz0ymwv3qI';
+const PORTAL='https://www.arcgis.com';
+const SERVICES={itineraires:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Itineraires/FeatureServer',missions:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Preparation_Missions/FeatureServer'};
+const status=document.getElementById('status'), login=document.getElementById('login');
+const show=(s)=>{status.textContent=s;};
+try{
+ const [Map,MapView,OAuthInfo,identityManager,esriRequest,FeatureLayer]=await $arcgis.import(['@arcgis/core/Map.js','@arcgis/core/views/MapView.js','@arcgis/core/identity/OAuthInfo.js','@arcgis/core/identity/IdentityManager.js','@arcgis/core/request.js','@arcgis/core/layers/FeatureLayer.js']);
+ const info=new OAuthInfo({appId:CLIENT_ID,portalUrl:PORTAL,popup:false,flowType:'authorization-code'});
+ identityManager.registerOAuthInfos([info]);
+ const map=new Map({basemap:'dark-gray-vector'});
+ const view=new MapView({container:'viewDiv',map,center:[2.5,46.5],zoom:6});
+ await view.when();show('Carte prête. Connecte-toi pour vérifier les deux services sécurisés.');
+ async function connect(){login.disabled=true;show('Authentification / vérification des services…');try{
+  const credential=await identityManager.getCredential(PORTAL+'/sharing');
+  login.textContent='Connecté : '+credential.userId;
+  const results=[];
+  for(const [name,url] of Object.entries(SERVICES)){
+   const response=await esriRequest(url,{query:{f:'json'},responseType:'json'});
+   const data=response.data;
+   if(data.error)throw new Error(name+' : '+data.error.message);
+   const children=[...(data.layers||[]),...(data.tables||[])];
+   results.push(name+' : '+(children.length?children.map(x=>x.name+' (ID '+x.id+')').join(', '):'aucune sous-couche détectée'));
+   if(name==='itineraires'){
+    const line=children.find(x=>x.type==='Feature Layer')||data.layers?.[0];
+    if(line){const layer=new FeatureLayer({url:url+'/'+line.id,title:'Itinéraires préparés'});map.add(layer);await layer.load();}
+   }
+  }
+  show('Connexion réussie ('+credential.userId+').\n'+results.join('\n'));
+ }catch(e){show('Connexion ou lecture impossible : '+(e.message||e));login.disabled=false;login.textContent='Réessayer la connexion';}}
+ login.addEventListener('click',connect);
+ identityManager.checkSignInStatus(PORTAL+'/sharing').then(connect).catch(()=>{});
+}catch(e){show('Erreur de chargement ArcGIS : '+(e.message||e));console.error(e);}
+</script></body></html>
