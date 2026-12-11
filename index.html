@@ -3,12 +3,12 @@
 <link rel="stylesheet" href="https://js.arcgis.com/5.2/esri/themes/dark/main.css"><script type="module" src="https://js.arcgis.com/5.2/"></script>
 <style>*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:Arial,sans-serif;background:#002632;color:#eaf2f7}header{height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:#001e27;border-bottom:2px solid #007ac2}h1{font-size:19px;margin:0}small{color:#9ab6c4}.layout{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 64px)}aside{padding:20px;background:#002632;border-right:1px solid #28515d}h2{font-size:15px;color:#7bd0ff}label{display:block;font-size:12px;margin-top:18px;color:#9ab6c4}input{width:100%;padding:11px;margin-top:6px;border:1px solid #28515d;border-radius:5px;background:#0c3541;color:white}button{border:0;background:#007ac2;color:white;border-radius:5px;padding:11px 14px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}#viewDiv{height:100%;width:100%}#status{margin-top:20px;font-size:12px;line-height:1.6;color:#a7c8d6;overflow-wrap:anywhere}.tag{display:inline-block;padding:6px 9px;background:#123e4b;border-radius:5px;font-size:11px}@media(max-width:750px){.layout{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{padding:12px}header{padding:0 10px}h1{font-size:15px}}</style></head>
 <body><header><div><h1>DGAP | PRÉPARATION DES TRANSFERTS</h1><small>Prototype de planification · données fictives</small></div><button id="login">Se connecter à ArcGIS Online</button></header>
-<div class="layout"><aside><span class="tag">ÉTAPE 4 · Calcul des itinéraires</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><hr style="border:0;border-top:1px solid #28515d;margin:18px 0"><h2>Itinéraires candidats</h2><button id="calculate" disabled>Calculer 3 itinéraires</button><div id="routes" style="margin-top:12px;font-size:12px;line-height:1.7"></div><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
+<div class="layout"><aside><span class="tag">ÉTAPE 5 · Comparaison et sélection</span><h2>Nouvelle mission</h2><form id="missionForm"><label>Identifiant<input id="missionId" value="TRANSFERT-002" maxlength="50" required></label><label>Origine<input id="origine" value="Lille" maxlength="150" required></label><label>Destination<input id="destination" value="Marseille" maxlength="150" required></label><label>Date de départ<input id="dateDepart" type="datetime-local" required></label><label>Observations<input id="observations" maxlength="500" placeholder="Facultatif"></label><p><button id="create" type="submit" disabled>Créer la mission</button></p></form><hr style="border:0;border-top:1px solid #28515d;margin:18px 0"><h2>Itinéraires candidats</h2><button id="calculate" disabled>Calculer 3 itinéraires</button><div id="routes" style="margin-top:12px;font-size:12px;line-height:1.7"></div><button id="retain" disabled style="width:100%;background:#287e50;margin-top:8px">Retenir cet itinéraire</button><div id="choice" style="margin-top:8px;font-size:12px;color:#7ee6ac"></div><div id="status" role="status">Initialisation de la carte…</div></aside><main id="viewDiv" aria-label="Carte de France"></main></div>
 <script type="module">
 const CLIENT_ID='FHyQ8WDz0ymwv3qI';
 const PORTAL='https://www.arcgis.com';
 const SERVICES={itineraires:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Itineraires/FeatureServer',missions:'https://services.arcgis.com/d3voDfTFbHOCRwVR/arcgis/rest/services/DGAP_Preparation_Missions/FeatureServer'};
-const status=document.getElementById('status'), login=document.getElementById('login'), create=document.getElementById('create'), calculate=document.getElementById('calculate'), routesBox=document.getElementById('routes');
+const status=document.getElementById('status'), login=document.getElementById('login'), create=document.getElementById('create'), calculate=document.getElementById('calculate'), routesBox=document.getElementById('routes'), retain=document.getElementById('retain'), choice=document.getElementById('choice');
 let missionsTable=null;
 const show=(s)=>{status.textContent=s;};
 try{
@@ -41,10 +41,10 @@ try{
  const routeUrl='https://route-api.arcgis.com/arcgis/rest/services/World/Route/NAServer/Route_World';
  const geocodeUrl='https://geocode-api.arcgis.com/arcgis/rest/services/World/GeocodeServer';
  const variants=[{name:'Direct',via:[],color:'#39d98a'},{name:'Via Dijon',via:['Dijon'],color:'#f59e0b'},{name:'Via Clermont-Ferrand',via:['Clermont-Ferrand'],color:'#00b8e6'}];
- const pointCache=new globalThis.Map();
+ const pointCache=new globalThis.Map();let candidates=[];let selectedIndex=-1;let retained=null;
  async function locate(city){if(pointCache.has(city))return pointCache.get(city);const candidates=await locator.addressToLocations(geocodeUrl,{address:{SingleLine:city+', France'},countryCode:'FRA',maxLocations:1,outSpatialReference:{wkid:4326}});if(!candidates.length||!candidates[0].location)throw new Error('Localisation introuvable : '+city);const point=candidates[0].location;pointCache.set(city,point);return point;}
  calculate.addEventListener('click',async()=>{
-  calculate.disabled=true;routesBox.replaceChildren();routeGraphics.removeAll();
+  calculate.disabled=true;retain.disabled=true;choice.textContent='';retained=null;selectedIndex=-1;candidates=[];routesBox.replaceChildren();routeGraphics.removeAll();
   const id=document.getElementById('missionId').value.trim();
   try{
    const count=await missionsTable.queryFeatureCount({where:"Mission_ID='"+id.replaceAll("'","''")+"'"});
@@ -65,13 +65,16 @@ try{
      const minutes=result.directions?.totalTime ?? attrs.Total_TravelTime;
      if(!Number.isFinite(km)||!Number.isFinite(minutes))throw new Error('Distance ou durée absente du résultat');
      const graphic=new Graphic({geometry:result.route.geometry,symbol:{type:'simple-line',color:v.color,width:4,style:'solid'},attributes:{name:v.name}});routeGraphics.add(graphic);all.push(graphic.geometry.extent);successes++;
-     row.textContent=v.name+' : '+km.toFixed(1)+' km · '+Math.round(minutes)+' min';row.style.borderLeft='5px solid '+v.color;
+     candidates.push({name:v.name,km,minutes,color:v.color,graphic,row});
     }catch(error){row.textContent=v.name+' : échec du calcul ('+(error.message||error)+')';row.style.borderLeft='5px solid #ff6262';}
    }
+   if(candidates.length){const base=candidates[0];candidates.forEach((c,i)=>{const deltaKm=c.km-base.km,deltaMin=c.minutes-base.minutes;c.row.style.cursor='pointer';c.row.tabIndex=0;c.row.setAttribute('role','button');c.row.setAttribute('aria-label','Sélectionner '+c.name);c.row.addEventListener('click',()=>selectRoute(i));c.row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectRoute(i);}});c.row.textContent=c.name+' : '+c.km.toFixed(1)+' km · '+Math.round(c.minutes)+' min'+(i?' | '+(deltaKm>=0?'+':'')+deltaKm.toFixed(1)+' km / '+(deltaMin>=0?'+':'')+Math.round(deltaMin)+' min':' | référence');});selectRoute(0);}
    if(all.length){const extent=all.reduce((acc,e)=>acc.union(e),all[0].clone());await view.goTo(extent.expand(1.15));}
    show(successes+' itinéraire(s) calculé(s) pour '+id+'. Aucun enregistrement effectué dans DGAP_Itineraires.');
   }catch(error){show('Calcul impossible : '+(error.message||error));}finally{calculate.disabled=false;}
  });
+ function selectRoute(i){selectedIndex=i;candidates.forEach((c,j)=>{const active=i===j;c.graphic.symbol={type:'simple-line',color:active?c.color:[120,140,150,0.35],width:active?6:2,style:'solid'};c.row.style.borderLeft='5px solid '+c.color;c.row.style.background=active?'#174b58':'transparent';c.row.setAttribute('aria-pressed',String(active));});retain.disabled=false;choice.textContent='Sélection provisoire : '+candidates[i].name;}
+ retain.addEventListener('click',()=>{if(selectedIndex<0)return;retained=candidates[selectedIndex];choice.textContent='Itinéraire retenu localement : '+retained.name+' ('+retained.km.toFixed(1)+' km, '+Math.round(retained.minutes)+' min). Aucun enregistrement ArcGIS effectué.';});
  login.addEventListener('click',connect);
  identityManager.checkSignInStatus(PORTAL+'/sharing').then(connect).catch(()=>{});
 }catch(e){show('Erreur de chargement ArcGIS : '+(e.message||e));console.error(e);}
