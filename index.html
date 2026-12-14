@@ -42,28 +42,45 @@ async function locate(name){const result=await locator.addressToLocations(GEOCOD
     const modes =
         description.supportedTravelModes || [];
 
-    if (modes.length === 0) {
+    // Modes réellement disponibles dans ton organisation
+
+    const fastest = modes.find(
+        m => m.name === "Temps de trajet"
+    );
+
+    const shortest = modes.find(
+        m => m.name === "Distance à parcourir"
+    );
+
+    if (!fastest || !shortest) {
         throw new Error(
-            "Aucun mode de déplacement retourné par le service"
+            "Impossible de retrouver les modes de déplacement"
         );
     }
 
-    // Diagnostic des modes réellement disponibles
-    const details = modes.map(m => ({
-        nom: m.name,
-        id: m.id,
-        type: m.type,
-        impedance: m.impedanceAttributeName,
-        distance: m.distanceAttributeName,
-        temps: m.timeAttributeName
-    }));
+    // Scénario économique :
+    // variante du mode rapide privilégiant
+    // l'évitement des routes à péage.
 
-    console.table(details);
+    const economical = fastest.clone();
 
-    throw new Error(
-        "Modes disponibles : " +
-        modes.map(m => m.name).join(" | ")
+    const restrictions = Array.from(
+        economical.restrictionAttributeNames || []
     );
+
+    if (!restrictions.includes("Avoid Toll Roads")) {
+        restrictions.push("Avoid Toll Roads");
+    }
+
+    economical.restrictionAttributeNames = restrictions;
+
+    routeModes = {
+        fastest: fastest,
+        shortest: shortest,
+        economical: economical
+    };
+
+    return routeModes;
 }
   $('calculate').onclick=async()=>{
     $('calculate').disabled=true;resetVisual();setTool(null);
