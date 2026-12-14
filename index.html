@@ -30,21 +30,41 @@ $('form').onsubmit=async e=>{e.preventDefault();$('saveMission').disabled=true;t
 function renderCards(){const box=$('routes');box.replaceChildren();if(!candidates.length){$('retain').disabled=true;return;}const ref=candidates[0];candidates.forEach((c,i)=>{const d=document.createElement('div');d.className='card';d.tabIndex=0;d.setAttribute('role','button');d.textContent=c.name+' · '+Number(c.km).toFixed(1)+' km · '+Math.round(c.minutes)+' min'+(i?' | '+(c.km-ref.km>=0?'+':'')+(c.km-ref.km).toFixed(1)+' km / '+(c.minutes-ref.minutes>=0?'+':'')+Math.round(c.minutes-ref.minutes)+' min':' | référence');d.style.borderLeft='5px solid '+c.color;d.onclick=()=>selectRoute(i);d.onkeydown=e=>{if(e.key==='Enter'){selectRoute(i);}};c.row=d;box.appendChild(d);});}
 function selectRoute(i){selected=i;candidates.forEach((c,j)=>{const on=i===j;c.graphic.symbol={type:'simple-line',color:on?c.color:[120,140,150,.35],width:on?6:2};c.row?.setAttribute('aria-pressed',String(on));});$('retain').disabled=false;$('choice').textContent='Sélection : '+candidates[i].name;}
 async function locate(name){const result=await locator.addressToLocations(GEOCODE,{address:{SingleLine:name+', France'},countryCode:'FRA',maxLocations:1,outSpatialReference:{wkid:4326}});if(!result[0]?.location)throw Error('Ville non localisée : '+name);return result[0].location;}
-  async function travelModes(){
-    if(routeModes)return routeModes;
-    const description=await networkService.fetchServiceDescription(ROUTE);
-    const modes=description.supportedTravelModes||[];
-    const fastest=modes.find(m=>m.name==='Driving Time');
-    const shortest=modes.find(m=>m.name==='Driving Distance');
-    if(!fastest||!shortest)throw Error('Modes Driving Time et Driving Distance introuvables dans le service');
-    // Le troisième scénario est une approximation économique : priorité aux routes sans péage.
-    // Il ne constitue PAS une optimisation monétaire carburant + péages.
-    const economical=fastest.clone();
-    const restrictions=Array.from(economical.restrictionAttributeNames||[]);
-    if(!restrictions.includes('Avoid Toll Roads'))restrictions.push('Avoid Toll Roads');
-    economical.restrictionAttributeNames=restrictions;
-    routeModes={fastest,shortest,economical};return routeModes;
-  }
+  async function travelModes() {
+
+    if (routeModes) {
+        return routeModes;
+    }
+
+    const description =
+        await networkService.fetchServiceDescription(ROUTE);
+
+    const modes =
+        description.supportedTravelModes || [];
+
+    if (modes.length === 0) {
+        throw new Error(
+            "Aucun mode de déplacement retourné par le service"
+        );
+    }
+
+    // Diagnostic des modes réellement disponibles
+    const details = modes.map(m => ({
+        nom: m.name,
+        id: m.id,
+        type: m.type,
+        impedance: m.impedanceAttributeName,
+        distance: m.distanceAttributeName,
+        temps: m.timeAttributeName
+    }));
+
+    console.table(details);
+
+    throw new Error(
+        "Modes disponibles : " +
+        modes.map(m => m.name).join(" | ")
+    );
+}
   $('calculate').onclick=async()=>{
     $('calculate').disabled=true;resetVisual();setTool(null);
     try{
